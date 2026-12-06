@@ -1,0 +1,12 @@
+# Secrets and local state
+.env
+
+# Backups can be large and contain user data
+backups/*
+!backups/.gitkeep
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+*.swp
+*.log

@@ -1,0 +1,88 @@
+# DevOps LMS: local Moodle stack (Moodle web + PostgreSQL + cron worker)
+name: devops-lms
+
+x-moodle-build: &moodle-build
+  context: ./moodle
+  args:
+    PHP_VERSION: ${PHP_VERSION:-8.4}
+    MOODLE_BRANCH: ${MOODLE_BRANCH:-MOODLE_503_STABLE}
+
+x-moodle-env: &moodle-env
+  MOODLE_URL: ${MOODLE_URL:-http://localhost:8080}
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: ${DB_NAME:?set DB_NAME in .env}
+  DB_USER: ${DB_USER:?set DB_USER in .env}
+  DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+  DB_PREFIX: mdl_
+
+services:
+  db:
+    image: postgres:${POSTGRES_VERSION:-17}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  moodle:
+    build: *moodle-build
+    image: devops-lms-moodle:${MOODLE_BRANCH:-MOODLE_503_STABLE}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *moodle-env
+      AUTO_INSTALL: ${AUTO_INSTALL:-true}
+      MOODLE_ADMIN_USER: ${MOODLE_ADMIN_USER:-admin}
+      MOODLE_ADMIN_PASSWORD: ${MOODLE_ADMIN_PASSWORD:?set MOODLE_ADMIN_PASSWORD in .env}
+      MOODLE_ADMIN_EMAIL: ${MOODLE_ADMIN_EMAIL:-admin@example.com}
+      MOODLE_SITE_FULLNAME: ${MOODLE_SITE_FULLNAME:-DevOps Learning Lab}
+      MOODLE_SITE_SHORTNAME: ${MOODLE_SITE_SHORTNAME:-DevOps Lab}
+    ports:
+      # Bound to loopback only: reachable from this machine, not from your network.
+      - "127.0.0.1:${MOODLE_PORT:-8080}:80"
+    volumes:
+      - moodledata:/var/www/moodledata
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # First start installs Moodle before Apache listens, which can take several minutes.
+      start_period: 600s
+    security_opt:
+      - no-new-privileges:true
+
+  cron:
+    build: *moodle-build
+    image: devops-lms-moodle:${MOODLE_BRANCH:-MOODLE_503_STABLE}
+    restart: unless-stopped
+    user: www-data
+    entrypoint: ["bash", "/usr/local/bin/cron.sh"]
+    command: []
+    depends_on:
+      moodle:
+        condition: service_healthy
+    environment:
+      <<: *moodle-env
+      CRON_INTERVAL: ${CRON_INTERVAL:-60}
+    volumes:
+      - moodledata:/var/www/moodledata
+      - ./scripts/cron.sh:/usr/local/bin/cron.sh:ro
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata:
+  moodledata:
